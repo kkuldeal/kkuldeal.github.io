@@ -7,6 +7,12 @@
 - 골드박스 상품이 50개(TARGET_COUNT)에 모자라면 카테고리별 베스트셀러 API 를
   카테고리당 1회(최대 6회)만 호출해 라운드 로빈으로 50개까지 보충합니다.
   반려동물용품(1029) 카테고리는 반드시 호출하고 최소 PET_MIN_ITEMS(4)개를 보장합니다.
+- 각 상품에는 쿠팡 노출 순서 기준의 인기 순위 popularRank(1, 2, 3...)를 부여합니다.
+  골드박스 API 응답 순서(slot/노출 순) → 카테고리별 베스트셀러 API 응답 순서
+  (각 카테고리 1위→2위→3위…를 라운드 로빈으로 인터리빙) 순입니다.
+  할인율(discountRate)이 모두 같으면(예: 전부 0%) 저장 순서를 popularRank
+  오름차순(인기순)으로 유지하고, 할인율이 섞여 있으면 할인율 내림차순으로 정렬하되
+  같은 할인율끼리는 popularRank 순을 유지합니다.
 - 6개 기획전(themes)은 키워드 검색 API(/products/search)를 기획전당 1회
   (limit=6, imageSize=512x512, subId) 호출해 deals.json 의 themes 배열에 저장합니다.
 - '더보기 >' 링크와 상품 링크는 Deeplink API 한 번의 호출로 제휴 단축 링크
@@ -330,6 +336,95 @@ def count_pet_items(items):
     return sum(1 for item in items if is_pet_item(item))
 
 
+def is_valid_popular_rank(value):
+    """popularRank 로 쓸 수 있는 1 이상의 정수인지 확인합니다."""
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def assign_popular_ranks(items, start=1):
+    """목록 순서를 그대로 인기 순위(popularRank)로 매깁니다. (1, 2, 3...)
+
+    골드박스 API 응답 순서(slot/노출 순)처럼 이미 인기 순서대로 들어온 목록에
+    사용합니다. 반환값은 다음에 매길 순위(마지막 순위 + 1)입니다.
+    """
+    rank = start
+    for item in items:
+        item["popularRank"] = rank
+        rank += 1
+    return rank
+
+
+def assign_bestseller_popular_ranks(collected, start_rank, seen_ids=None):
+    """카테고리별 베스트셀러를 1위→2위→3위… 라운드 로빈으로 엮어 popularRank 를 매깁니다.
+
+    - collected: [(category_id, bucket), ...] (카테고리를 호출한 순서)
+    - start_rank: 이미 매겨진 마지막 인기 순위(골드박스 상품 수)
+    - seen_ids: 이미 순위가 있는 상품 id(골드박스 상품, 카테고리 간 중복)
+      에는 다시 순위를 매기지 않고 건너뜁니다.
+    반환값: 마지막으로 매긴 popularRank
+    """
+    buckets = [bucket for _, bucket in collected]
+    pos = [0] * len(buckets)
+    taken = set(seen_ids or ())
+    rank = start_rank
+    while True:
+        progressed = False
+        for bi, bucket in enumerate(buckets):
+            while pos[bi] < len(bucket):
+                candidate = bucket[pos[bi]]
+                pos[bi] += 1
+                if candidate["id"] in taken:
+                    continue
+                taken.add(candidate["id"])
+                rank += 1
+                candidate["popularRank"] = rank
+                progressed = True
+                break
+        if not progressed:
+            break
+    return rank
+
+
+def _popular_sort_value(item, fallback_index):
+    """정렬에 쓸 인기 값. popularRank 가 없으면 원래 목록 인덱스 + 1 을 씁니다."""
+    rank = item.get("popularRank")
+    if is_valid_popular_rank(rank):
+        return rank
+    return fallback_index + 1
+
+
+def _sort_by_popularity(items):
+    """인기순(popularRank 오름차순) → 원래 순서."""
+    indexed = list(enumerate(items))
+    indexed.sort(key=lambda pair: (_popular_sort_value(pair[1], pair[0]), pair[0]))
+    return [item for _, item in indexed]
+
+
+def _sort_by_discount(items):
+    """할인율 내림차순 → 같은 할인율이면 인기순(popularRank 오름차순) → 원래 순서."""
+    indexed = list(enumerate(items))
+    indexed.sort(key=lambda pair: (
+        -pair[1]["discountRate"],
+        _popular_sort_value(pair[1], pair[0]),
+        pair[0],
+    ))
+    return [item for _, item in indexed]
+
+
+def sort_items_for_storage(items):
+    """저장 순서를 정합니다.
+
+    - 할인율이 모두 같으면(예: 전부 0%) 가격순이 아니라 인기순
+      (popularRank 오름차순)을 그대로 유지합니다.
+    - 할인율이 서로 다르면 기존처럼 할인율 내림차순으로 정렬하되,
+      같은 할인율끼리는 popularRank(인기순) 순서를 유지합니다.
+    """
+    rates = set(item["discountRate"] for item in items)
+    if len(rates) <= 1:
+        return _sort_by_popularity(items)
+    return _sort_by_discount(items)
+
+
 def fetch_deeplink_mapping(urls, access_key, secret_key, sub_id="", max_urls=100):
     """Deeplink API 로 제휴 단축 링크를 받아 {원본 URL: shortenUrl} 사전을 돌려줍니다.
 
@@ -500,6 +595,10 @@ def fill_with_bestsellers(items, access_key, secret_key, sub_id="", target=TARGE
     if image_size is None:
         image_size = BESTSELLER_IMAGE_SIZE
 
+    # 골드박스 상품(또는 먼저 들어온 상품)에 아직 popularRank 가 없으면 들어온 순서대로 매긴다.
+    if items and not all(is_valid_popular_rank(item.get("popularRank")) for item in items):
+        assign_popular_ranks(items)
+
     seen = set(item["id"] for item in items)
     available = set(seen)
     collected = []  # (category_id, bucket)
@@ -542,6 +641,15 @@ def fill_with_bestsellers(items, access_key, secret_key, sub_id="", target=TARGE
         pet_available = count_pet_items(items)
         for _, bucket_items in collected:
             pet_available += count_pet_items(bucket_items)
+
+    # 베스트셀러 인기 순위: 각 카테고리 1위→2위→3위…를 라운드 로빈으로 인터리빙.
+    # 반려동물 최소 개수 보장으로 먼저 담기는 상품도 자기 인기 순위는 그대로 유지한다.
+    if collected:
+        base_rank = max(
+            [item.get("popularRank", 0) for item in items
+             if is_valid_popular_rank(item.get("popularRank"))] or [0]
+        )
+        assign_bestseller_popular_ranks(collected, base_rank, seen)
 
     # 1) 반려동물용품 최소 개수를 먼저 채운다 (target 을 넘더라도 여기서는 담아 둔다)
     added = 0
@@ -589,12 +697,26 @@ def build_payload(items, now, limit=MAX_ITEMS, themes=None, more_links=None,
                   pet_min=PET_MIN_ITEMS):
     """저장용 데이터를 만듭니다.
 
-    할인율 높은 순으로 정렬해 limit 개를 고르되, 반려동물용품이 pet_min 개에
-    모자라면 뒤쪽에서 반려동물 상품을 끌어올리고 그만큼 우선순위가 낮은 비(非)
-    반려동물 상품을 뺍니다.
+    할인율이 모두 같으면(예: 전부 0%) 인기순(popularRank 오름차순)으로, 할인율이
+    섞여 있으면 할인율 높은 순(동률이면 인기순)으로 정렬해 limit 개를 고르되,
+    반려동물용품이 pet_min 개에 모자라면 뒤쪽에서 반려동물 상품을 끌어올리고
+    그만큼 우선순위가 낮은 비(非) 반려동물 상품을 뺍니다.
     """
     limit = max(1, limit)
-    items.sort(key=lambda item: (-item["discountRate"], item["price"]))
+    items = list(items)
+
+    # popularRank 가 없는 상품은 들어온 순서대로 이어서 매긴다(예전 데이터 호환).
+    if not all(is_valid_popular_rank(item.get("popularRank")) for item in items):
+        next_rank = max(
+            [item.get("popularRank", 0) for item in items
+             if is_valid_popular_rank(item.get("popularRank"))] or [0]
+        )
+        for item in items:
+            if not is_valid_popular_rank(item.get("popularRank")):
+                next_rank += 1
+                item["popularRank"] = next_rank
+
+    items = sort_items_for_storage(items)
 
     chosen = items[:limit]
     pet_goal = min(pet_min, limit)
@@ -607,8 +729,15 @@ def build_payload(items, now, limit=MAX_ITEMS, themes=None, more_links=None,
                 drop = [item for item in reversed(chosen) if not is_pet_item(item)][:len(take)]
                 drop_ids = set(id(item) for item in drop)
                 chosen = [item for item in chosen if id(item) not in drop_ids] + take
-                chosen.sort(key=lambda item: (-item["discountRate"], item["price"]))
+                chosen = sort_items_for_storage(chosen)
     items = chosen
+
+    # 최종 저장 상품 기준으로 popularRank 를 1..N 으로 다듬는다(인기 순서는 그대로 유지).
+    by_popular = sorted(
+        enumerate(items), key=lambda pair: (_popular_sort_value(pair[1], pair[0]), pair[0])
+    )
+    for new_rank, (_, item) in enumerate(by_popular, 1):
+        item["popularRank"] = new_rank
 
     rates = [item["discountRate"] for item in items]
     max_rate = max(rates) if rates else 0
@@ -734,6 +863,9 @@ def run(dry_run=False, limit=MAX_ITEMS):
         fail("쓸 수 있는 상품이 없습니다(가격 정보 없음). 기존 파일은 그대로 둡니다.")
         return 1
 
+    # 골드박스 API 응답 순서(slot/노출 순)를 인기 순위 popularRank 로 보존한다.
+    assign_popular_ranks(items)
+
     # 골드박스만으로 TARGET_COUNT 에 모자라거나 반려동물용품이 최소 개수에 못 미치면
     # 카테고리 베스트셀러로 보충한다(반려동물용품 1029 포함).
     fill_target = min(limit, TARGET_COUNT)
@@ -783,8 +915,8 @@ def run(dry_run=False, limit=MAX_ITEMS):
         count_pet_items(result["items"])))
     if not result["summary"]["discountAvailable"]:
         warn(
-            "쿠팡 응답에 할인율(discountRate)이 없어 가격 중심으로 저장했습니다. "
-            "사이트는 할인율 없이 현재 판매가만 표시하고, '할인율순'에서는 원래 목록 순서를 유지합니다."
+            "쿠팡 응답에 할인율(discountRate)이 없어 쿠팡 노출 순서(popularRank 인기순)를 그대로 유지해 저장했습니다. "
+            "사이트는 할인율 없이 현재 판매가만 표시합니다."
         )
 
     if dry_run:
