@@ -29,9 +29,9 @@
   var GROUP_OTHER = { id: 'other', label: '기타' };
 
   /* 정렬은 '인기순'(기본) / '할인율순' / '낮은가격순' 3가지를 항상 노출한다.
-     - popular  : 카테고리별 라운드로빈(골고루 섞기), 이미 노출된 상품(오늘의 꿀딜!·TOP 5)은 뒤로
-     - discount : 할인율 내림차순, 동률이면 가격 내림차순
-     - price    : 가격 오름차순, 동률이면 이름·원래 순서 */
+     - popular  : 실제 인기순(popularRank 오름차순, 없으면 배열 순서), 이미 노출된 상품(오늘의 꿀딜!·TOP 5)은 뒤로
+     - discount : 할인율 내림차순, 동률이면 가격 내림차순, 그래도 같으면 인기순
+     - price    : 가격 오름차순, 동률이면 인기순 */
   var SORTS = [
     { id: 'popular',   label: '인기순' },
     { id: 'discount',  label: '할인율순' },
@@ -224,6 +224,9 @@
       if (image.indexOf('http://') === 0) { image = 'https://' + image.slice(7); }
       if (url.indexOf('http://') === 0) { url = 'https://' + url.slice(7); }
 
+      /* 쿠팡 노출 순서 기준 인기 순위(작을수록 인기 높음). 없으면 0으로 두고 배열 인덱스로 판정한다. */
+      var popularRank = toInt(it.popularRank != null ? it.popularRank : it.popular_rank, 0);
+
       items.push({
         id: String(it.id != null ? it.id : (it.productId != null ? it.productId : 'item-' + i)),
         order: i,
@@ -237,10 +240,33 @@
         groupLabel: group.label,
         rocket: !!(it.isRocket || it.rocket),
         freeShipping: !!(it.isFreeShipping || it.freeShipping),
+        popularRank: popularRank > 0 ? popularRank : 0,
         url: url
       });
     }
     return items;
+  }
+
+  /* 인기 점수: popularRank 가 있으면 그 값(작을수록 인기 높음), 없으면 배열 원래 인덱스.
+     popularRank 가 없는 예전 데이터도 배열 순서를 인기 순서로 보고 동일하게 동작한다. */
+  function popularScore(item, idx) {
+    if (item && typeof item.popularRank === 'number' && isFinite(item.popularRank) && item.popularRank > 0) {
+      return item.popularRank;
+    }
+    if (typeof idx === 'number' && isFinite(idx)) { return idx; }
+    if (item && typeof item.order === 'number') { return item.order; }
+    return 0;
+  }
+
+  /* 인기순 비교: popularScore 오름차순 → 같으면 원래 순서 */
+  function comparePopular(a, b) {
+    return (popularScore(a, a.order) - popularScore(b, b.order)) || (a.order - b.order);
+  }
+
+  /* 10,000~50,000원 · 로켓배송 · 이미지 있는 상품인지 (오늘의 꿀딜!·TOP 5 공통 기준) */
+  function isDealCandidate(item) {
+    return !!item && !!item.image && item.rocket === true &&
+      item.price >= 10000 && item.price <= 50000;
   }
 
   function won(n) {
@@ -312,37 +338,48 @@
   /* ---------------- 오늘의 꿀딜! ---------------- */
 
   function pickToday(items) {
-    if (!items.length) { return null; }
-    if (state.hasDiscount) {
-      var best = null;
-      for (var i = 0; i < items.length; i++) {
-        var it = items[i];
-        if (it.discountRate <= 0) { continue; }
-        if (!best || it.discountRate > best.discountRate ||
-            (it.discountRate === best.discountRate && it.price < best.price)) {
-          best = it;
-        }
+    if (!items || !items.length) { return null; }
+    var i;
+    /* 1) 10,000~50,000원 · 로켓배송 · 이미지 있는 상품 중 가장 인기 있는(popularScore 최소) 상품 1개 */
+    var bestRocket = null;
+    var bestRocketScore = Infinity;
+    for (i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (!isDealCandidate(it)) { continue; }
+      var score = popularScore(it, it.order);
+      if (!bestRocket || score < bestRocketScore) {
+        bestRocket = it;
+        bestRocketScore = score;
       }
-      if (best) { return best; }
     }
-    /* 할인율이 0인 날에는 10,000~50,000원 로켓배송 상품 중 이미지가 있는 첫 상품을 우선 선정.
-       해당 상품이 없으면 10,000~50,000원대 이미지 있는 상품 → 이미지 있는 첫 상품 → 첫 상품 순으로 떨어진다. */
-    var midRocket = null;
-    var midImage = null;
-    var firstImage = null;
-    for (var j = 0; j < items.length; j++) {
-      var cand = items[j];
-      if (!cand.image) { continue; }
-      if (!firstImage) { firstImage = cand; }
-      if (cand.price < 10000 || cand.price > 50000) { continue; }
-      if (!midImage) { midImage = cand; }
-      if (cand.rocket && !midRocket) { midRocket = cand; }
-      if (midRocket) { break; }
+    if (bestRocket) { return bestRocket; }
+
+    /* 2) 없으면 10,000~50,000원대 이미지 있는 상품 중 가장 인기 있는 상품 */
+    var bestMid = null;
+    var bestMidScore = Infinity;
+    for (i = 0; i < items.length; i++) {
+      var mid = items[i];
+      if (!mid.image || mid.price < 10000 || mid.price > 50000) { continue; }
+      var midScore = popularScore(mid, mid.order);
+      if (!bestMid || midScore < bestMidScore) {
+        bestMid = mid;
+        bestMidScore = midScore;
+      }
     }
-    if (midRocket) { return midRocket; }
-    if (midImage) { return midImage; }
-    if (firstImage) { return firstImage; }
-    return items[0];
+    if (bestMid) { return bestMid; }
+
+    /* 3) 그래도 없으면 전체 인기 1위 */
+    var top = items[0];
+    var topScore = popularScore(top, top.order);
+    for (i = 1; i < items.length; i++) {
+      var cand = items[i];
+      var candScore = popularScore(cand, cand.order);
+      if (candScore < topScore) {
+        top = cand;
+        topScore = candScore;
+      }
+    }
+    return top;
   }
 
   function buildTodayCard(item) {
@@ -387,10 +424,10 @@
       return;
     }
     el.todaySec.hidden = false;
-    if (el.todayTag) {
-      el.todayTag.textContent = state.hasDiscount ? '할인율 1위' : '먼저 볼 특가';
-    }
     var item = pickToday(state.items);
+    if (el.todayTag) {
+      el.todayTag.textContent = isDealCandidate(item) ? '인기 1위' : '먼저 볼 특가';
+    }
     el.todayPick.appendChild(buildTodayCard(item));
   }
 
@@ -403,14 +440,22 @@
     return false;
   }
 
-  /* 가성비 최고! TOP 5 후보에서 exclude(오늘의 꿀딜!) 상품은 id 또는 url 로 반드시 제외한다 */
+  /* 가성비 최고! TOP 5: 오늘의 꿀딜! 상품은 id 또는 url 로 반드시 제외하고,
+     10,000~50,000원 · 로켓배송 · 이미지 있는 상품 중 가장 인기 있는 5개를 고른다.
+     그런 상품이 5개 미만인 예외 데이터면 부족한 만큼만 나머지 상품 중 인기순으로 채운다. */
   function topCheapest(items, count, exclude) {
     var pool = items.filter(function (it) {
       return !sameItem(it, exclude);
     });
-    return pool.sort(function (a, b) {
-      return (a.price - b.price) || (b.discountRate - a.discountRate) || (a.order - b.order);
-    }).slice(0, count);
+    var qualified = [];
+    var rest = [];
+    for (var i = 0; i < pool.length; i++) {
+      if (isDealCandidate(pool[i])) { qualified.push(pool[i]); }
+      else { rest.push(pool[i]); }
+    }
+    qualified.sort(comparePopular);
+    rest.sort(comparePopular);
+    return qualified.concat(rest).slice(0, count);
   }
 
   function buildCard(item, rank) {
@@ -666,42 +711,6 @@
 
   /* ---------------- 오늘의 특가 목록 ---------------- */
 
-  function compareName(a, b) {
-    var an = a.name || '';
-    var bn = b.name || '';
-    if (an < bn) { return -1; }
-    if (an > bn) { return 1; }
-    return 0;
-  }
-
-  /* 카테고리별로 한 개씩 번갈아 담는 라운드로빈 (각 카테고리 안의 순서는 그대로 유지) */
-  function roundRobin(items) {
-    var buckets = [];
-    var index = Object.create(null);
-    for (var i = 0; i < items.length; i++) {
-      var it = items[i];
-      var key = it.category || it.groupId || '기타';
-      var bucket = index[key];
-      if (!bucket) {
-        bucket = [];
-        index[key] = bucket;
-        buckets.push(bucket);
-      }
-      bucket.push(it);
-    }
-    var out = [];
-    var max = 0;
-    for (var j = 0; j < buckets.length; j++) {
-      if (buckets[j].length > max) { max = buckets[j].length; }
-    }
-    for (var round = 0; round < max; round++) {
-      for (var k = 0; k < buckets.length; k++) {
-        if (round < buckets[k].length) { out.push(buckets[k][round]); }
-      }
-    }
-    return out;
-  }
-
   /* 오늘의 꿀딜! + 가성비 최고! TOP 5 에 이미 노출된 상품 키(id·url) */
   function featuredKeys(items) {
     var keys = Object.create(null);
@@ -730,20 +739,22 @@
     });
 
     if (state.sort === 'price') {
+      /* 낮은가격순: 가격 오름차순 → 동률이면 인기순(popularScore 오름차순) */
       return out.sort(function (a, b) {
-        return (a.price - b.price) || compareName(a, b) || (a.order - b.order);
+        return (a.price - b.price) || comparePopular(a, b);
       });
     }
 
     if (state.sort === 'discount') {
-      /* 할인율 내림차순, 동률(예: 전부 0%)이면 가격 내림차순 */
+      /* 할인율순: 할인율 내림차순 → 동률이면 가격 내림차순 → 그래도 같으면 인기순 */
       return out.sort(function (a, b) {
-        return (b.discountRate - a.discountRate) || (b.price - a.price) || (a.order - b.order);
+        return (b.discountRate - a.discountRate) || (b.price - a.price) || comparePopular(a, b);
       });
     }
 
-    /* 기본값 인기순: 오늘의 꿀딜!/TOP 5 에 이미 노출된 상품은 목록 뒤쪽으로 보내고,
-       비노출 상품을 카테고리별 라운드로빈으로 골고루 섞는다. */
+    /* 기본값 인기순: 실제 인기순(popularScore 오름차순)을 기본으로 하되,
+       오늘의 꿀딜!/TOP 5 에 이미 노출된 상품은 목록 맨 뒤로 보내
+       전체 탭 1~6번째에는 위 섹션과 겹치지 않게 한다. */
     var keys = featuredKeys(state.items);
     var front = [];
     var back = [];
@@ -751,7 +762,9 @@
       if (isFeatured(keys, out[i])) { back.push(out[i]); }
       else { front.push(out[i]); }
     }
-    return roundRobin(front).concat(roundRobin(back));
+    front.sort(comparePopular);
+    back.sort(comparePopular);
+    return front.concat(back);
   }
 
   function badgeFor(item) {
