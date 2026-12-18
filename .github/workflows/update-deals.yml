@@ -1,0 +1,86 @@
+name: 골드박스 특가 자동 업데이트
+
+on:
+  schedule:
+    - cron: '10 22 * * *'
+    - cron: '40 22 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-deals
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: 골드박스 받아서 data/deals.json 갱신
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: 저장소 내려받기
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 파이썬 준비
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 쿠팡 파트너스 골드박스 수집
+        env:
+          COUPANG_ACCESS_KEY: ${{ secrets.COUPANG_ACCESS_KEY }}
+          COUPANG_SECRET_KEY: ${{ secrets.COUPANG_SECRET_KEY }}
+          COUPANG_SUB_ID: ${{ secrets.COUPANG_SUB_ID }}
+        run: |
+          python scripts/fetch_goldbox.py
+
+      - name: 실행 결과 요약 남기기
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          path = pathlib.Path("data/deals.json")
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if not path.exists() or not summary:
+              raise SystemExit(0)
+          data = json.loads(path.read_text(encoding="utf-8"))
+          info = data.get("summary", {})
+          lines = ["### 꿀딜 · 오늘의 특가", "", f"- 상품 수: **{data.get('count', 0)}개**"]
+          if info.get("maxDiscount", 0) > 0:
+              lines.append(f"- 최대 할인율: **{info.get('maxDiscount', 0)}%**")
+              lines.append(f"- 평균 할인율: **{info.get('avgDiscount', 0)}%**")
+          lines.append(f"- 갱신 시각: {data.get('updatedLabel', data.get('updatedAt', ''))}")
+          lines.append("")
+          for item in data.get("items", [])[:5]:
+              rate = int(item.get("discountRate") or 0)
+              head = f"{rate}% · " if rate > 0 else ""
+              lines.append(f"- {head}{item['name']} · {item['price']:,}원")
+          with open(summary, "a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines) + "\n")
+          PY
+
+      - name: 변경된 파일 커밋하고 올리기
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/deals.json
+          if git diff --cached --quiet; then
+            echo "바뀐 내용이 없어 커밋하지 않습니다."
+            exit 0
+          fi
+          git commit -m "chore: 골드박스 특가 갱신 ($(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M'))"
+          for attempt in 1 2 3; do
+            if git push; then
+              echo "올리기 완료"
+              exit 0
+            fi
+            echo "올리기 실패, ${attempt}번째 재시도 준비"
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || true
+            sleep 5
+          done
+          echo "::error::변경 내용을 저장소에 올리지 못했습니다."
+          exit 1
