@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+
+# 검색 결과에 노출시킬 필요가 없는 파일
+Disallow: /scripts/
+Disallow: /.github/

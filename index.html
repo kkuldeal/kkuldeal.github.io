@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>꿀딜 · 오늘의 특가 | 쿠팡 골드박스 할인 모음</title>
+<meta name="description" content="매일 아침 7시, 쿠팡 골드박스 특가를 할인율 높은 순으로 정리합니다. 카테고리·가격·할인율로 골라 보고 쿠팡에서 바로 확인하세요.">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121417" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<meta name="author" content="꿀딜">
+
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="꿀딜">
+<meta property="og:title" content="꿀딜 · 오늘의 특가">
+<meta property="og:description" content="매일 아침 7시, 쿠팡 골드박스 특가를 할인율 높은 순으로 정리했습니다.">
+<meta property="og:locale" content="ko_KR">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="꿀딜 · 오늘의 특가">
+<meta name="twitter:description" content="쿠팡 골드박스 특가를 할인율 순으로 매일 아침 정리합니다.">
+
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23e5342b'/%3E%3Cpath d='M20 45V19h6.4v9.4l9.2-9.4h8.2L32.6 31.6 44.6 45h-8.4L27 34.7l-.6.6V45H20z' fill='%23fff'/%3E%3Ccircle cx='47' cy='18' r='5' fill='%23ffd23f'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23e5342b'/%3E%3Cpath d='M20 45V19h6.4v9.4l9.2-9.4h8.2L32.6 31.6 44.6 45h-8.4L27 34.7l-.6.6V45H20z' fill='%23fff'/%3E%3Ccircle cx='47' cy='18' r='5' fill='%23ffd23f'/%3E%3C/svg%3E">
+
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="assets/style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  "name": "꿀딜 · 오늘의 특가",
+  "alternateName": "Kkuldeal Deals",
+  "description": "쿠팡 골드박스 특가를 매일 아침 할인율 높은 순으로 정리한 페이지",
+  "inLanguage": "ko-KR"
+}
+</script>
+</head>
+<body>
+<a class="skip-link" href="#deals">상품 목록으로 바로가기</a>
+
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="./" aria-label="꿀딜 오늘의 특가 홈">
+      <span class="brand-mark" aria-hidden="true">꿀</span>
+      <span class="brand-text">
+        <span class="brand-name">꿀딜</span>
+        <span class="brand-sub">오늘의 특가</span>
+      </span>
+    </a>
+    <p class="date-badge" id="dateBadge">
+      <span class="dot" aria-hidden="true"></span>
+      <span id="dateBadgeText">오늘 기준</span>
+    </p>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="container hero-inner">
+      <p class="hero-kicker">쿠팡 골드박스 · 매일 오전 7시 갱신</p>
+      <h1 class="hero-title">오늘 안에 봐야 할 <span class="hl">골드박스 특가</span></h1>
+      <p class="hero-desc" id="heroDesc">할인율 높은 순으로 정리했어요. 마음에 드는 건 오늘 안에 담으세요.</p>
+
+      <div class="timer" id="timer" role="timer" aria-label="자정까지 남은 시간">
+        <span class="timer-label">오늘 특가 마감까지</span>
+        <span class="timer-clock" id="timerClock">--:--:--</span>
+      </div>
+
+      <div class="stats" id="stats">
+        <div class="stat">
+          <dt id="labelMax">최대 할인율</dt>
+          <dd><span id="statMax">-</span><span class="unit" id="unitMax">%</span></dd>
+        </div>
+        <div class="stat">
+          <dt id="labelAvg">평균 할인율</dt>
+          <dd><span id="statAvg">-</span><span class="unit" id="unitAvg">%</span></dd>
+        </div>
+        <div class="stat">
+          <dt>상품 수</dt>
+          <dd><span id="statCount">-</span><span class="unit">개</span></dd>
+        </div>
+      </div>
+
+      <p class="disclosure">
+        이 페이지는 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.
+        상품 가격과 정보는 갱신 시점 기준이며, 결제 전 쿠팡에서 최종 가격을 확인해 주세요.
+      </p>
+    </div>
+  </section>
+
+  <section class="board" id="deals" aria-labelledby="boardTitle">
+    <div class="container">
+      <h2 class="board-title" id="boardTitle">오늘의 특가 목록</h2>
+
+      <div class="toolbar">
+        <div class="search">
+          <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 0 1 5.9 12.1l4.3 4.3-1.4 1.4-4.3-4.3A7.5 7.5 0 1 1 10.5 3Zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z"/></svg>
+          <label class="visually-hidden" for="searchInput">상품 검색</label>
+          <input id="searchInput" type="search" inputmode="search" autocomplete="off" placeholder="상품명·카테고리로 찾기">
+          <button type="button" class="search-clear" id="searchClear" aria-label="검색어 지우기" hidden>×</button>
+        </div>
+
+        <div class="sort">
+          <label class="visually-hidden" for="sortSelect">정렬</label>
+          <select id="sortSelect">
+            <option value="discount">할인율 높은 순</option>
+            <option value="price">낮은 가격 순</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="tabs" id="categoryTabs" role="tablist" aria-label="카테고리">
+        <button type="button" class="tab is-active" role="tab" aria-selected="true" data-category="__all__">전체</button>
+      </div>
+
+      <p class="result-line" id="resultLine" hidden></p>
+
+      <div class="grid" id="dealsGrid" aria-live="polite" aria-busy="true">
+        <p class="state">특가를 불러오는 중이에요…</p>
+      </div>
+
+      <p class="updated" id="updatedLine"></p>
+    </div>
+  </section>
+
+  <section class="faq" id="faq" aria-labelledby="faqTitle">
+    <div class="container">
+      <h2 class="faq-title" id="faqTitle">자주 묻는 질문</h2>
+
+      <details class="faq-item">
+        <summary>골드박스가 뭐예요?</summary>
+        <div class="faq-body">
+          <p>쿠팡이 하루 단위로 특가로 내놓는 상품 묶음입니다. 정가보다 크게 할인된 상품이 매일 바뀌고, 수량이나 시간이 정해져 있으면 그 안에 끝나기도 합니다. 이 페이지는 그중 할인율이 높은 상품을 골라 보여 줍니다.</p>
+        </div>
+      </details>
+
+      <details class="faq-item">
+        <summary>얼마나 자주 업데이트되나요?</summary>
+        <div class="faq-body">
+          <p>매일 오전 7시 10분과 7시 40분(한국시간), 하루 두 번 자동으로 새로 받아 옵니다. 쿠팡 골드박스 목록이 오전 7시 30분에 새로 바뀌기 때문에, 바뀐 목록을 놓치지 않도록 두 번 확인합니다. GitHub 서버 사정에 따라 몇 분 늦어질 수 있고, 페이지 맨 아래에 마지막 갱신 시각이 표시됩니다.</p>
+        </div>
+      </details>
+
+      <details class="faq-item">
+        <summary>표시된 가격과 실제 결제 가격이 다른 이유는?</summary>
+        <div class="faq-body">
+          <p>쿠팡에서 실시간으로 가격과 재고가 바뀌기 때문입니다. 이 페이지는 갱신 시점의 가격을 보여 주므로, 결제 직전 쿠팡 상품 페이지에서 금액을 한 번 더 확인하세요. 쿠팡에 로그인했는지에 따라 적용되는 쿠폰도 달라집니다.</p>
+        </div>
+      </details>
+
+      <details class="faq-item">
+        <summary>품절되거나 판매가 끝난 상품은 어떻게 되나요?</summary>
+        <div class="faq-body">
+          <p>링크를 눌렀을 때 상품이 보이지 않으면 판매가 끝난 것입니다. 다음 갱신 때 목록에서 빠집니다.</p>
+        </div>
+      </details>
+
+      <details class="faq-item">
+        <summary>이 페이지에서 바로 결제할 수 있나요?</summary>
+        <div class="faq-body">
+          <p>아니요. ‘쿠팡에서 보기’를 누르면 쿠팡으로 이동합니다. 결제, 배송, 교환, 환불은 모두 쿠팡에서 진행되고, 이 페이지는 상품을 골라 주는 역할만 합니다.</p>
+        </div>
+      </details>
+
+      <details class="faq-item">
+        <summary>링크를 눌러 사면 가격이 더 비싸지나요?</summary>
+        <div class="faq-body">
+          <p>아니요. 쿠팡 파트너스 링크로 구매해도 결제 금액은 같습니다. 이 페이지를 운영하는 쪽이 쿠팡으로부터 소정의 수수료를 받을 뿐, 구매자에게 더해지는 금액은 없습니다.</p>
+        </div>
+      </details>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <p class="footer-brand">꿀딜 · 오늘의 특가</p>
+    <p class="footer-note">이 페이지는 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.</p>
+    <p class="footer-note">상품 정보와 가격의 최종 확인 및 책임은 판매처인 쿠팡에 있습니다. 문의: 스레드 <span class="nowrap">@kkulpickon</span></p>
+    <p class="footer-copy">&copy; <span id="copyYear">2026</span> 꿀딜</p>
+  </div>
+</footer>
+
+<noscript>
+  <div class="container noscript">이 페이지는 자바스크립트로 특가 목록을 불러옵니다. 브라우저에서 자바스크립트를 켜 주세요.</div>
+</noscript>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,113 @@
+{
+  "site": "꿀딜 · 오늘의 특가",
+  "source": "coupang_partners_goldbox",
+  "sourceLabel": "쿠팡 골드박스",
+  "updatedAt": null,
+  "updatedLabel": "테스트용 샘플 데이터",
+  "isSample": true,
+  "count": 8,
+  "summary": {
+    "maxDiscount": 69,
+    "avgDiscount": 56,
+    "productCount": 8
+  },
+  "note": "업로드 직후 빈 화면이 보이지 않도록 넣어 둔 예시 상품입니다. GitHub Actions를 한 번 실행하면 실제 쿠팡 골드박스 특가로 바뀝니다.",
+  "items": [
+    {
+      "id": "sample-1",
+      "name": "극세사 겨울 담요 대형 200x230 (12컬러)",
+      "price": 11900,
+      "originalPrice": 39000,
+      "discountRate": 69,
+      "image": "",
+      "category": "홈인테리어",
+      "isRocket": true,
+      "isFreeShipping": true,
+      "url": "https://www.coupang.com/np/goldbox"
+    },
+    {
+      "id": "sample-2",
+      "name": "베이직 기모 맨투맨 티셔츠 남녀공용 빅사이즈",
+      "price": 9900,
+      "originalPrice": 29900,
+      "discountRate": 67,
+      "image": "",
+      "category": "패션의류",
+      "isRocket": false,
+      "isFreeShipping": false,
+      "url": "https://www.coupang.com/np/goldbox"
+    },
+    {
+      "id": "sample-3",
+      "name": "QCY T13 무선 블루투스 이어폰 블랙",
+      "price": 14900,
+      "originalPrice": 39900,
+      "discountRate": 63,
+      "image": "",
+      "category": "가전디지털",
+      "isRocket": true,
+      "isFreeShipping": false,
+      "url": "https://www.coupang.com/np/goldbox"
+    },
+    {
+      "id": "sample-4",
+      "name": "코멧 키친 스테인리스 냄비 3종 세트 (양수·편수·전골)",
+      "price": 32900,
+      "originalPrice": 89000,
+      "discountRate": 63,
+      "image": "",
+      "category": "주방용품",
+      "isRocket": true,
+      "isFreeShipping": true,
+      "url": "https://www.coupang.com/np/goldbox"
+    },
+    {
+      "id": "sample-5",
+      "name": "홈플래닛 초음파 가습기 4L 무소음 대용량",
+      "price": 19900,
+      "originalPrice": 45900,
+      "discountRate": 57,
+      "image": "",
+      "category": "가전디지털",
+      "isRocket": true,
+      "isFreeShipping": true,
+      "url": "https://www.coupang.com/np/goldbox"
+    },
+    {
+      "id": "sample-6",
+      "name": "닥터지 레드 블레미쉬 클리어 수딩 크림 70ml 기획",
+      "price": 15900,
+      "originalPrice": 32000,
+      "discountRate": 50,
+      "image": "",
+      "category": "뷰티",
+      "isRocket": false,
+      "isFreeShipping": true,
+      "url": "https://www.coupang.com/np/goldbox"
+    },
+    {
+      "id": "sample-7",
+      "name": "비비고 김치만두 1.2kg 2봉 (냉동)",
+      "price": 12900,
+      "originalPrice": 21800,
+      "discountRate": 41,
+      "image": "",
+      "category": "식품",
+      "isRocket": true,
+      "isFreeShipping": true,
+      "url": "https://www.coupang.com/np/goldbox"
+    },
+    {
+      "id": "sample-8",
+      "name": "하기스 매직컴포트 기저귀 4팩 (특대형·점보 선택)",
+      "price": 42900,
+      "originalPrice": 68000,
+      "discountRate": 37,
+      "image": "",
+      "category": "출산·유아동",
+      "isRocket": true,
+      "isFreeShipping": true,
+      "url": "https://www.coupang.com/np/goldbox"
+    }
+  ]
+}
