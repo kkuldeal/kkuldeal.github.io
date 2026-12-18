@@ -28,18 +28,21 @@
   ];
   var GROUP_OTHER = { id: 'other', label: '기타' };
 
-  /* 정렬은 '할인율순'(기본)과 '낮은가격순' 2개만 항상 노출한다.
-     할인율이 전부 0이면 '할인율순'은 원래 목록 순서를 그대로 유지한다. */
+  /* 정렬은 '인기순'(기본) / '할인율순' / '낮은가격순' 3가지를 항상 노출한다.
+     - popular  : 카테고리별 라운드로빈(골고루 섞기), 이미 노출된 상품(오늘의 꿀딜!·TOP 5)은 뒤로
+     - discount : 할인율 내림차순, 동률이면 가격 내림차순
+     - price    : 가격 오름차순, 동률이면 이름·원래 순서 */
   var SORTS = [
+    { id: 'popular',   label: '인기순' },
     { id: 'discount',  label: '할인율순' },
-    { id: 'priceAsc',  label: '낮은가격순' }
+    { id: 'price',     label: '낮은가격순' }
   ];
 
   var state = {
     items: [],
     themes: [],
     category: ALL,
-    sort: 'discount',
+    sort: 'popular',
     limit: PAGE,
     updatedAt: null,
     updatedLabel: '',
@@ -322,10 +325,23 @@
       }
       if (best) { return best; }
     }
-    /* 할인율이 없으면 목록 순서(서버 추천 순)상 이미지가 있는 첫 상품 */
+    /* 할인율이 0인 날에는 10,000~50,000원 로켓배송 상품 중 이미지가 있는 첫 상품을 우선 선정.
+       해당 상품이 없으면 10,000~50,000원대 이미지 있는 상품 → 이미지 있는 첫 상품 → 첫 상품 순으로 떨어진다. */
+    var midRocket = null;
+    var midImage = null;
+    var firstImage = null;
     for (var j = 0; j < items.length; j++) {
-      if (items[j].image) { return items[j]; }
+      var cand = items[j];
+      if (!cand.image) { continue; }
+      if (!firstImage) { firstImage = cand; }
+      if (cand.price < 10000 || cand.price > 50000) { continue; }
+      if (!midImage) { midImage = cand; }
+      if (cand.rocket && !midRocket) { midRocket = cand; }
+      if (midRocket) { break; }
     }
+    if (midRocket) { return midRocket; }
+    if (midImage) { return midImage; }
+    if (firstImage) { return firstImage; }
     return items[0];
   }
 
@@ -380,8 +396,19 @@
 
   /* ---------------- 가성비 최고! TOP 5 ---------------- */
 
-  function topCheapest(items, count) {
-    return items.slice().sort(function (a, b) {
+  function sameItem(a, b) {
+    if (!a || !b) { return false; }
+    if (a.id && b.id && a.id === b.id) { return true; }
+    if (a.url && b.url && a.url === b.url) { return true; }
+    return false;
+  }
+
+  /* 가성비 최고! TOP 5 후보에서 exclude(오늘의 꿀딜!) 상품은 id 또는 url 로 반드시 제외한다 */
+  function topCheapest(items, count, exclude) {
+    var pool = items.filter(function (it) {
+      return !sameItem(it, exclude);
+    });
+    return pool.sort(function (a, b) {
       return (a.price - b.price) || (b.discountRate - a.discountRate) || (a.order - b.order);
     }).slice(0, count);
   }
@@ -426,7 +453,8 @@
       return;
     }
     el.top3Sec.hidden = false;
-    var top = topCheapest(state.items, 5);
+    var today = pickToday(state.items);
+    var top = topCheapest(state.items, 5, today);
     var frag = document.createDocumentFragment();
     for (var i = 0; i < top.length; i++) {
       frag.appendChild(buildCard(top[i], i + 1));
@@ -591,9 +619,11 @@
   function paintSort() {
     if (!el.sort) { return; }
     var currentLabel = SORTS[0].label;
+    var valid = false;
     for (var i = 0; i < SORTS.length; i++) {
-      if (SORTS[i].id === state.sort) { currentLabel = SORTS[i].label; }
+      if (SORTS[i].id === state.sort) { currentLabel = SORTS[i].label; valid = true; }
     }
+    if (!valid) { state.sort = SORTS[0].id; currentLabel = SORTS[0].label; }
 
     var btn = make('button', 'sort-btn');
     btn.type = 'button';
@@ -636,22 +666,92 @@
 
   /* ---------------- 오늘의 특가 목록 ---------------- */
 
+  function compareName(a, b) {
+    var an = a.name || '';
+    var bn = b.name || '';
+    if (an < bn) { return -1; }
+    if (an > bn) { return 1; }
+    return 0;
+  }
+
+  /* 카테고리별로 한 개씩 번갈아 담는 라운드로빈 (각 카테고리 안의 순서는 그대로 유지) */
+  function roundRobin(items) {
+    var buckets = [];
+    var index = Object.create(null);
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      var key = it.category || it.groupId || '기타';
+      var bucket = index[key];
+      if (!bucket) {
+        bucket = [];
+        index[key] = bucket;
+        buckets.push(bucket);
+      }
+      bucket.push(it);
+    }
+    var out = [];
+    var max = 0;
+    for (var j = 0; j < buckets.length; j++) {
+      if (buckets[j].length > max) { max = buckets[j].length; }
+    }
+    for (var round = 0; round < max; round++) {
+      for (var k = 0; k < buckets.length; k++) {
+        if (round < buckets[k].length) { out.push(buckets[k][round]); }
+      }
+    }
+    return out;
+  }
+
+  /* 오늘의 꿀딜! + 가성비 최고! TOP 5 에 이미 노출된 상품 키(id·url) */
+  function featuredKeys(items) {
+    var keys = Object.create(null);
+    function add(item) {
+      if (!item) { return; }
+      if (item.id) { keys['id:' + item.id] = true; }
+      if (item.url) { keys['url:' + item.url] = true; }
+    }
+    var today = pickToday(items);
+    add(today);
+    var top = topCheapest(items, 5, today);
+    for (var i = 0; i < top.length; i++) { add(top[i]); }
+    return keys;
+  }
+
+  function isFeatured(keys, item) {
+    if (!item) { return false; }
+    if (item.id && keys['id:' + item.id]) { return true; }
+    if (item.url && keys['url:' + item.url]) { return true; }
+    return false;
+  }
+
   function visibleItems() {
     var out = state.items.filter(function (it) {
       return state.category === ALL || it.groupId === state.category;
     });
 
-    out.sort(function (a, b) {
-      if (state.sort === 'priceAsc') {
-        return (a.price - b.price) || (a.order - b.order);
-      }
-      if (state.sort === 'discount' && state.hasDiscount) {
-        return (b.discountRate - a.discountRate) || (a.price - b.price) || (a.order - b.order);
-      }
-      /* 할인율 정보가 없는 목록에서는 원래 순서를 그대로 유지 */
-      return a.order - b.order;
-    });
-    return out;
+    if (state.sort === 'price') {
+      return out.sort(function (a, b) {
+        return (a.price - b.price) || compareName(a, b) || (a.order - b.order);
+      });
+    }
+
+    if (state.sort === 'discount') {
+      /* 할인율 내림차순, 동률(예: 전부 0%)이면 가격 내림차순 */
+      return out.sort(function (a, b) {
+        return (b.discountRate - a.discountRate) || (b.price - a.price) || (a.order - b.order);
+      });
+    }
+
+    /* 기본값 인기순: 오늘의 꿀딜!/TOP 5 에 이미 노출된 상품은 목록 뒤쪽으로 보내고,
+       비노출 상품을 카테고리별 라운드로빈으로 골고루 섞는다. */
+    var keys = featuredKeys(state.items);
+    var front = [];
+    var back = [];
+    for (var i = 0; i < out.length; i++) {
+      if (isFeatured(keys, out[i])) { back.push(out[i]); }
+      else { front.push(out[i]); }
+    }
+    return roundRobin(front).concat(roundRobin(back));
   }
 
   function badgeFor(item) {
@@ -914,7 +1014,7 @@
         }
         var opt = e.target.closest('.sort-opt');
         if (!opt) { return; }
-        state.sort = opt.getAttribute('data-sort') || 'discount';
+        state.sort = opt.getAttribute('data-sort') || 'popular';
         state.limit = PAGE;
         paintSort();
         paintList();
@@ -985,7 +1085,7 @@
     state.updatedLabel = raw && raw.updatedLabel ? String(raw.updatedLabel) : '';
     state.moreLinks = (raw && raw.moreLinks) ? raw.moreLinks : {};
     state.category = ALL;
-    state.sort = 'discount';
+    state.sort = 'popular';
     state.limit = PAGE;
 
     var maxRate = 0;
