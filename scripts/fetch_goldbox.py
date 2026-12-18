@@ -4,6 +4,13 @@
 
 - 외부 패키지 없이 파이썬 표준 라이브러리만 사용합니다.
 - 인증: 쿠팡 파트너스 Open API 의 HMAC-SHA256 (CEA) 서명
+- 골드박스 상품이 50개(TARGET_COUNT)에 모자라면 카테고리별 베스트셀러 API 를
+  카테고리당 1회(최대 6회)만 호출해 라운드 로빈으로 50개까지 보충합니다.
+  반려동물용품(1029) 카테고리는 반드시 호출하고 최소 PET_MIN_ITEMS(4)개를 보장합니다.
+- 6개 기획전(themes)은 키워드 검색 API(/products/search)를 기획전당 1회
+  (limit=6, imageSize=512x512, subId) 호출해 deals.json 의 themes 배열에 저장합니다.
+- '더보기 >' 링크와 상품 링크는 Deeplink API 한 번의 호출로 제휴 단축 링크
+  (shortenUrl)로 바꿔 moreLinks / url 에 저장합니다. 실패하면 원래 링크를 유지합니다.
 - 실행: python scripts/fetch_goldbox.py
 - 필요한 환경변수: COUPANG_ACCESS_KEY, COUPANG_SECRET_KEY
   (선택) COUPANG_SUB_ID    : 파트너스 링크에 붙일 추적용 subId (등록된 채널만)
@@ -29,7 +36,50 @@ from datetime import datetime, timedelta, timezone
 
 API_HOST = "https://api-gateway.coupang.com"
 GOLDBOX_PATH = "/v2/providers/affiliate_open_api/apis/openapi/v1/products/goldbox"
+BESTSELLER_PATH = "/v2/providers/affiliate_open_api/apis/openapi/v1/products/bestcategories/{categoryId}"
+SEARCH_PATH = "/v2/providers/affiliate_open_api/apis/openapi/v1/products/search"
 DEEPLINK_PATH = "/v2/providers/affiliate_open_api/apis/openapi/v1/deeplink"
+
+# 골드박스만으로 모자랄 때 채워 넣을 목표 개수와 베스트셀러 설정
+TARGET_COUNT = 50
+BESTSELLER_LIMIT = 20
+BESTSELLER_IMAGE_SIZE = "512x512"
+MAX_BESTSELLER_CALLS = 6
+GOLDBOX_FALLBACK_URL = "https://www.coupang.com/np/goldbox"
+BESTSELLER_FALLBACK_URL = "https://www.coupang.com/"
+# 주요 카테고리 (카테고리당 1회, 최대 6회 호출)
+BESTSELLER_CATEGORIES = [
+    ("1012", "식품"),
+    ("1014", "생활용품"),
+    ("1013", "주방용품"),
+    ("1010", "뷰티"),
+    ("1016", "가전디지털"),
+    ("1029", "반려동물용품"),
+]
+# 반려동물용품(1029)은 골드박스에 없어도 '반려동물' 탭이 비지 않도록 최소 개수를 보장한다
+PET_CATEGORY_ID = "1029"
+PET_CATEGORY_LABEL = "반려동물용품"
+PET_MIN_ITEMS = 4
+PET_KEYWORDS = ("반려", "애완")
+
+# 6개 기획전(테마): id, 버튼 제목, 부제, 키워드 검색어
+# (xmas 의 부제 D-day 는 프론트엔드가 한국 시간 기준으로 덮어쓴다)
+THEMES = [
+    {"id": "xmas", "title": "설레는 크리스마스 준비", "subtitle": "D-7", "keyword": "크리스마스 트리 장식"},
+    {"id": "gift", "title": "연말 선물 페스타", "subtitle": "송년 선물", "keyword": "연말 선물세트"},
+    {"id": "heating", "title": "겨울 난방비 절약", "subtitle": "겨울 내내", "keyword": "전기요 온풍기 난방"},
+    {"id": "drycare", "title": "촉촉하게 겨울 건조 케어", "subtitle": "겨울 보습", "keyword": "가습기 핸드크림 보습"},
+    {"id": "newyear", "title": "2027년 새해 준비", "subtitle": "새해 맞이", "keyword": "2027 다이어리 달력"},
+    {"id": "fruit", "title": "달콤한 제철 과일", "subtitle": "지금 제철", "keyword": "제철 과일 귤 딸기"},
+]
+THEME_LIMIT = 6
+THEME_IMAGE_SIZE = "512x512"
+
+# '더보기 >' 두 곳(기획전 / 실시간 인기 특가)의 수익 링크를 Deeplink API 로 단축 제휴 링크로 바꾼다
+MORE_LINKS = {
+    "campaigns": "https://www.coupang.com/np/campaigns/82",
+    "goldbox": "https://www.coupang.com/np/goldbox",
+}
 
 KST = timezone(timedelta(hours=9))
 
@@ -269,12 +319,27 @@ def is_partner_link(url):
     return host.endswith("link.coupang.com") or "coupa.ng" in host
 
 
-def convert_to_deeplinks(items, access_key, secret_key, sub_id=""):
-    """제휴 링크가 아닌 상품 URL 을 파트너스 딥링크로 바꿉니다(실패해도 계속 진행)."""
-    pending = [item["url"] for item in items if item["url"] and not is_partner_link(item["url"])]
-    pending = list(dict.fromkeys(pending))[:100]  # 중복 제거, 한 번에 최대 100개
+def is_pet_item(item):
+    """카테고리가 반려동물(반려/애완)인지 확인합니다."""
+    category = str(item.get("category") or "")
+    return any(keyword in category for keyword in PET_KEYWORDS)
+
+
+def count_pet_items(items):
+    """목록에서 반려동물 카테고리 상품 수를 셉니다."""
+    return sum(1 for item in items if is_pet_item(item))
+
+
+def fetch_deeplink_mapping(urls, access_key, secret_key, sub_id="", max_urls=100):
+    """Deeplink API 로 제휴 단축 링크를 받아 {원본 URL: shortenUrl} 사전을 돌려줍니다.
+
+    한 번의 POST 로 최대 100개 URL 을 바꿀 수 있습니다. 실패하면 경고만 남기고
+    빈 사전을 돌려줘 호출한 쪽이 원래 링크를 그대로 쓸 수 있게 합니다.
+    """
+    pending = [url for url in urls if url and not is_partner_link(url)]
+    pending = list(dict.fromkeys(pending))[:max_urls]  # 중복 제거, 한 번에 최대 100개
     if not pending:
-        return 0
+        return {}
 
     body = {"coupangUrls": pending}
     if sub_id:
@@ -287,7 +352,7 @@ def convert_to_deeplinks(items, access_key, secret_key, sub_id=""):
         )
     except RuntimeError as error:
         warn("딥링크 변환을 건너뜁니다(원래 링크를 그대로 사용): " + str(error)[:200])
-        return 0
+        return {}
 
     mapping = {}
     for row in _extract_items(payload):
@@ -297,18 +362,253 @@ def convert_to_deeplinks(items, access_key, secret_key, sub_id=""):
         short = row.get("shortenUrl") or row.get("shorten_url") or row.get("landingUrl")
         if origin and short:
             mapping[origin] = short
+    return mapping
 
+
+def apply_deeplink_mapping(items, mapping):
+    """상품 목록의 url 을 매핑대로 바꾸고 바뀐 개수를 돌려줍니다."""
     changed = 0
     for item in items:
-        if item["url"] in mapping:
+        if item.get("url") in mapping:
             item["url"] = mapping[item["url"]]
             changed += 1
     return changed
 
 
-def build_payload(items, now, limit=MAX_ITEMS):
+def convert_to_deeplinks(items, access_key, secret_key, sub_id=""):
+    """제휴 링크가 아닌 상품 URL 을 파트너스 딥링크로 바꿉니다(실패해도 계속 진행)."""
+    mapping = fetch_deeplink_mapping([item["url"] for item in items],
+                                     access_key, secret_key, sub_id)
+    return apply_deeplink_mapping(items, mapping)
+
+
+def search_products(keyword, access_key, secret_key, sub_id="", limit=THEME_LIMIT,
+                    image_size=THEME_IMAGE_SIZE):
+    """키워드 검색 API 로 기획전 상품을 받아 원본 목록을 돌려줍니다."""
+    params = {"keyword": keyword, "limit": limit}
+    if image_size:
+        params["imageSize"] = image_size
+    if sub_id:
+        params["subId"] = sub_id
+    payload = call_api_with_retry(
+        "GET", SEARCH_PATH, params=params,
+        access_key=access_key, secret_key=secret_key,
+    )
+    code = str(payload.get("rCode", payload.get("code", "0")))
+    if code not in ("0", "", "None"):
+        message = payload.get("rMessage") or payload.get("message") or ""
+        raise RuntimeError("키워드 검색 API 오류 (rCode={}): {}".format(code, str(message)[:200]))
+    return _extract_items(payload)
+
+
+def fetch_theme_items(theme, access_key, secret_key, sub_id="", limit=THEME_LIMIT,
+                      image_size=THEME_IMAGE_SIZE):
+    """기획전 하나(키워드 하나)의 상품을 정리해서 돌려줍니다. 실패하면 RuntimeError."""
+    raw_items = search_products(
+        theme["keyword"], access_key, secret_key, sub_id=sub_id,
+        limit=limit, image_size=image_size,
+    )
+    fallback_url = "https://www.coupang.com/np/search?q=" + urllib.parse.quote(theme["keyword"])
+    seen = set()
+    items = []
+    for index, raw in enumerate(raw_items):
+        if not isinstance(raw, dict):
+            continue
+        item = normalize_product(raw, index)
+        if item["price"] <= 0:
+            continue
+        if item["id"] in seen:
+            continue
+        if not item["url"]:
+            item["url"] = fallback_url
+        seen.add(item["id"])
+        items.append(item)
+        if len(items) >= limit:
+            break
+    return items
+
+
+def fetch_themes(access_key, secret_key, sub_id="", themes=None,
+                 limit=THEME_LIMIT, image_size=THEME_IMAGE_SIZE):
+    """6개 기획전의 상품을 키워드 검색 API 로 모읍니다.
+
+    일부 기획전이 실패하거나 상품이 없어도 멈추지 않고 나머지만 담아 돌려줍니다.
+    모든 호출이 실패하면 빈 목록이 되고, 화면은 기획전 섹션을 자동으로 숨깁니다.
+    """
+    if themes is None:
+        themes = THEMES
+    result = []
+    for theme in themes:
+        try:
+            items = fetch_theme_items(
+                theme, access_key, secret_key, sub_id=sub_id,
+                limit=limit, image_size=image_size,
+            )
+        except RuntimeError as error:
+            warn("기획전 '{}' ({}) 검색을 건너뜁니다: {}".format(
+                theme.get("title", ""), theme.get("keyword", ""), str(error)[:200]))
+            continue
+        if not items:
+            warn("기획전 '{}' ({}) 검색 결과가 없어 건너뜁니다.".format(
+                theme.get("title", ""), theme.get("keyword", "")))
+            continue
+        result.append({
+            "id": theme["id"],
+            "title": theme["title"],
+            "subtitle": theme.get("subtitle", ""),
+            "keyword": theme.get("keyword", ""),
+            "items": items,
+        })
+    log("기획전 수집: {}/{}개".format(len(result), len(themes)))
+    return result
+
+
+def fetch_bestseller(category_id, access_key, secret_key, sub_id="",
+                     image_size=BESTSELLER_IMAGE_SIZE, limit=BESTSELLER_LIMIT):
+    """카테고리별 베스트셀러 한 번 호출해서 원본 상품 목록을 돌려준다."""
+    params = {"limit": limit}
+    if image_size:
+        params["imageSize"] = image_size
+    if sub_id:
+        params["subId"] = sub_id
+    path = BESTSELLER_PATH.format(categoryId=category_id)
+    payload = call_api_with_retry(
+        "GET", path, params=params,
+        access_key=access_key, secret_key=secret_key,
+    )
+    code = str(payload.get("rCode", payload.get("code", "0")))
+    if code not in ("0", "", "None"):
+        message = payload.get("rMessage") or payload.get("message") or ""
+        raise RuntimeError("베스트셀러 API 오류 (rCode={}): {}".format(code, str(message)[:200]))
+    return _extract_items(payload)
+
+
+def fill_with_bestsellers(items, access_key, secret_key, sub_id="", target=TARGET_COUNT,
+                          categories=None, image_size=None, pet_min=PET_MIN_ITEMS):
+    """골드박스 상품이 target 개에 모자라면 카테고리 베스트셀러로 보충한다.
+
+    - 카테고리당 1회, 최대 MAX_BESTSELLER_CALLS(6)회까지만 호출한다.
+    - productId 중복을 제거하고, 카테고리 목록을 라운드 로빈으로 번갈아 담는다.
+    - 반려동물용품(1029) 은 target 이 이미 채워졌어도 pet_min 개에 못 미치면
+      호출하고, pet_min 개를 먼저 채워 넣어 '반려동물' 탭이 비지 않게 보장한다.
+    - 일부 카테고리가 실패해도 이미 모인 상품은 그대로 살린다.
+    반환값: 새로 보충한 상품 수
+    """
+    if categories is None:
+        categories = BESTSELLER_CATEGORIES
+    categories = list(categories)[:MAX_BESTSELLER_CALLS]
+    if image_size is None:
+        image_size = BESTSELLER_IMAGE_SIZE
+
+    seen = set(item["id"] for item in items)
+    available = set(seen)
+    collected = []  # (category_id, bucket)
+    calls = 0
+    pet_available = count_pet_items(items)
+    pet_goal = min(pet_min, target)
+
+    for category_id, category_label in categories:
+        is_pet_category = category_id == PET_CATEGORY_ID
+        need_items = len(available) < target
+        need_pet = is_pet_category and pet_available < pet_goal
+        if not need_items and not need_pet:
+            continue
+        calls += 1
+        try:
+            raw_items = fetch_bestseller(
+                category_id, access_key, secret_key, sub_id=sub_id, image_size=image_size,
+            )
+        except RuntimeError as error:
+            warn("베스트셀러 카테고리 {} ({}) 조회를 건너뜁니다: {}".format(
+                category_id, category_label, str(error)[:200]))
+            continue
+
+        bucket = []
+        for index, raw in enumerate(raw_items):
+            if not isinstance(raw, dict):
+                continue
+            item = normalize_product(raw, index)
+            if item["price"] <= 0:
+                continue
+            if is_pet_category and not is_pet_item(item):
+                # 카테고리 1029 에서 받은 상품은 카테고리명이 비어도 반려동물로 표시
+                item["category"] = PET_CATEGORY_LABEL
+            if not item["url"]:
+                item["url"] = BESTSELLER_FALLBACK_URL
+            bucket.append(item)
+            available.add(item["id"])
+        if bucket:
+            collected.append((category_id, bucket))
+        pet_available = count_pet_items(items)
+        for _, bucket_items in collected:
+            pet_available += count_pet_items(bucket_items)
+
+    # 1) 반려동물용품 최소 개수를 먼저 채운다 (target 을 넘더라도 여기서는 담아 둔다)
+    added = 0
+    pet_have = count_pet_items(items)
+    for category_id, bucket in collected:
+        if category_id != PET_CATEGORY_ID or pet_have >= pet_goal:
+            continue
+        for candidate in bucket:
+            if pet_have >= pet_goal:
+                break
+            if candidate["id"] in seen:
+                continue
+            seen.add(candidate["id"])
+            items.append(candidate)
+            added += 1
+            pet_have += 1
+
+    # 2) 남은 자리는 모든 카테고리를 라운드 로빈으로 번갈아 담는다
+    buckets = [bucket for _, bucket in collected]
+    pos = [0] * len(buckets)
+    while len(items) < target:
+        progressed = False
+        for bi, bucket in enumerate(buckets):
+            if len(items) >= target:
+                break
+            while pos[bi] < len(bucket):
+                candidate = bucket[pos[bi]]
+                pos[bi] += 1
+                if candidate["id"] in seen:
+                    continue
+                seen.add(candidate["id"])
+                items.append(candidate)
+                added += 1
+                progressed = True
+                break
+        if not progressed:
+            break
+
+    log("베스트셀러 보충: 카테고리 {}회 호출, {}개 추가 (총 {}개, 반려동물 {}개)".format(
+        calls, added, len(items), count_pet_items(items)))
+    return added
+
+
+def build_payload(items, now, limit=MAX_ITEMS, themes=None, more_links=None,
+                  pet_min=PET_MIN_ITEMS):
+    """저장용 데이터를 만듭니다.
+
+    할인율 높은 순으로 정렬해 limit 개를 고르되, 반려동물용품이 pet_min 개에
+    모자라면 뒤쪽에서 반려동물 상품을 끌어올리고 그만큼 우선순위가 낮은 비(非)
+    반려동물 상품을 뺍니다.
+    """
+    limit = max(1, limit)
     items.sort(key=lambda item: (-item["discountRate"], item["price"]))
-    items = items[:max(1, limit)]
+
+    chosen = items[:limit]
+    pet_goal = min(pet_min, limit)
+    if pet_goal > 0:
+        pet_chosen = count_pet_items(chosen)
+        if pet_chosen < pet_goal:
+            extra_pets = [item for item in items[limit:] if is_pet_item(item)]
+            take = extra_pets[:pet_goal - pet_chosen]
+            if take:
+                drop = [item for item in reversed(chosen) if not is_pet_item(item)][:len(take)]
+                drop_ids = set(id(item) for item in drop)
+                chosen = [item for item in chosen if id(item) not in drop_ids] + take
+                chosen.sort(key=lambda item: (-item["discountRate"], item["price"]))
+    items = chosen
 
     rates = [item["discountRate"] for item in items]
     max_rate = max(rates) if rates else 0
@@ -318,6 +618,9 @@ def build_payload(items, now, limit=MAX_ITEMS):
         "productCount": len(items),
         "discountAvailable": max_rate > 0,
     }
+
+    if more_links is None:
+        more_links = dict(MORE_LINKS)
 
     return {
         "site": "꿀딜 · 오늘의 특가",
@@ -329,6 +632,8 @@ def build_payload(items, now, limit=MAX_ITEMS):
         "count": len(items),
         "summary": summary,
         "items": items,
+        "themes": list(themes) if themes else [],
+        "moreLinks": dict(more_links),
     }
 
 
@@ -422,36 +727,71 @@ def run(dry_run=False, limit=MAX_ITEMS):
         if item["price"] <= 0:
             continue
         if not item["url"]:
-            item["url"] = "https://www.coupang.com/np/goldbox"
+            item["url"] = GOLDBOX_FALLBACK_URL
         items.append(item)
 
     if not items:
         fail("쓸 수 있는 상품이 없습니다(가격 정보 없음). 기존 파일은 그대로 둡니다.")
         return 1
 
+    # 골드박스만으로 TARGET_COUNT 에 모자라거나 반려동물용품이 최소 개수에 못 미치면
+    # 카테고리 베스트셀러로 보충한다(반려동물용품 1029 포함).
+    fill_target = min(limit, TARGET_COUNT)
+    pet_goal = min(PET_MIN_ITEMS, fill_target)
+    if len(items) < fill_target or count_pet_items(items) < pet_goal:
+        log("골드박스 {}개 / 반려동물 {}개 → 카테고리 베스트셀러로 {}개까지 보충합니다…".format(
+            len(items), count_pet_items(items), fill_target))
+        fill_with_bestsellers(
+            items, access_key, secret_key, sub_id=sub_id, target=fill_target,
+        )
+
     before = len(items)
-    converted = convert_to_deeplinks(items, access_key, secret_key, sub_id)
-    if converted:
-        log("딥링크로 바꾼 상품: {}개".format(converted))
+
+    # 6개 기획전 상품을 키워드 검색 API 로 모은다(일부 실패해도 나머지는 저장)
+    log("기획전 {}개 상품을 키워드 검색 API 로 모읍니다…".format(len(THEMES)))
+    themes = fetch_themes(access_key, secret_key, sub_id=sub_id)
 
     now = now_kst()
-    result = build_payload(items, now, limit=limit)
+    result = build_payload(items, now, limit=limit, themes=themes)
+
+    # 상품·기획전 링크와 '더보기 >' 링크를 Deeplink API 한 번의 호출로 단축 제휴 링크로 바꾼다.
+    # 일부/전체 호출이 실패해도 원래 링크를 그대로 두고 items 저장은 계속 진행한다.
+    urls = [item["url"] for item in result["items"]]
+    for theme in result["themes"]:
+        urls.extend(item["url"] for item in theme["items"])
+    urls.extend(MORE_LINKS.values())
+    mapping = fetch_deeplink_mapping(urls, access_key, secret_key, sub_id)
+    converted = apply_deeplink_mapping(result["items"], mapping)
+    for theme in result["themes"]:
+        converted += apply_deeplink_mapping(theme["items"], mapping)
+    more_links = {}
+    for key, url in MORE_LINKS.items():
+        more_links[key] = mapping.get(url) or url
+    result["moreLinks"] = more_links
+
+    if converted:
+        log("딥링크로 바꾼 상품: {}개".format(converted))
+    log("더보기 링크: 기획전={} / 실시간 인기 특가={}".format(
+        more_links["campaigns"], more_links["goldbox"]))
 
     old_count = read_existing_count()
-    log("정리 결과: {}개 → 상위 {}개 저장 예정 (이전 파일: {})".format(
-        before, result["count"], (str(old_count) + "개") if old_count >= 0 else "없음"))
-    log("요약: 최대 할인 {}% · 평균 {}%".format(
-        result["summary"]["maxDiscount"], result["summary"]["avgDiscount"]))
+    log("정리 결과: {}개 → 상위 {}개 저장 예정 · 기획전 {}개 (이전 파일: {})".format(
+        before, result["count"], len(result["themes"]),
+        (str(old_count) + "개") if old_count >= 0 else "없음"))
+    log("요약: 최대 할인 {}% · 평균 {}% · 반려동물 {}개".format(
+        result["summary"]["maxDiscount"], result["summary"]["avgDiscount"],
+        count_pet_items(result["items"])))
     if not result["summary"]["discountAvailable"]:
         warn(
             "쿠팡 응답에 할인율(discountRate)이 없어 가격 중심으로 저장했습니다. "
-            "사이트는 자동으로 '최저가·평균가' 표시와 '추천 순' 정렬로 바꿔서 보여 줍니다."
+            "사이트는 할인율 없이 현재 판매가만 표시하고, '할인율순'에서는 원래 목록 순서를 유지합니다."
         )
 
     if dry_run:
         log("--dry-run 이므로 파일을 쓰지 않습니다. 결과 일부:")
         preview = dict(result)
         preview["items"] = result["items"][:3]
+        preview["themes"] = [dict(theme, items=theme["items"][:1]) for theme in result["themes"]]
         print(json.dumps(preview, ensure_ascii=False, indent=2), flush=True)
         return 0
 
